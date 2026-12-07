@@ -25,6 +25,14 @@ Websocket support for esphttpd. Inspired by https://github.com/dangrie158/ESP-82
 const static char* TAG = "cgiwebsocket";
 
 #define WS_KEY_IDENTIFIER "Sec-WebSocket-Key: "
+
+// cgiWebsockBroadcast() waits at most this long per websocket for the httpd lock, then skips
+// that websocket for this message. The httpd task holds the lock while it runs a CGI, which can
+// take a long time (e.g. a firmware upload writing flash), and a broadcast is usually called from
+// another task (e.g. one watched by the Task WDT) that must not be blocked that long.
+#ifndef WEBSOCK_BROADCAST_LOCK_TIMEOUT_MS
+#define WEBSOCK_BROADCAST_LOCK_TIMEOUT_MS 100
+#endif
 #define WS_GUID "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 /* from IEEE RFC6455 sec 5.2
@@ -262,26 +270,38 @@ int ICACHE_FLASH_ATTR cgiWebsocketSend(HttpdInstance *pInstance, Websock *ws, co
 //Broadcast data to all websockets at a specific url. Returns the amount of connections sent to.
 int ICACHE_FLASH_ATTR cgiWebsockBroadcast(HttpdInstance *pInstance, const char *resource, const char *data, int len, int flags) {
 	int ret = 0;
+	int skipped = 0;
 
 	for (int i = 0; i < WEBSOCK_LIST_SIZE; i++) {
 		Websock *ws = get_websock(i); // get a reference counted pointer to the Websock object from the list
 		if (NULL != ws) {
-			httpdPlatLock(pInstance); // lock needed so we can access the connData to check for routeMatch
+			// Lock needed to access the connData (routeMatch) and to send. Bounded wait: if the httpd
+			// task is busy, skip this websocket rather than block the caller (see WEBSOCK_BROADCAST_LOCK_TIMEOUT_MS).
+			// The lock is recursive, so cgiWebsocketSend() below takes it again without waiting.
+			if (!httpdPlatLockTimeout(pInstance, WEBSOCK_BROADCAST_LOCK_TIMEOUT_MS)) {
+				ESP_LOGD(TAG, "httpd busy, broadcast skipped for websocket %p", ws);
+				skipped++;
+				put_websock(ws); // decrement reference count for local copy
+				continue;
+			}
 			if (check_websock_closed(ws)) {
 				ESP_LOGD(TAG, "Websocket %p closed", ws);
 				httpdPlatUnlock(pInstance);
+				put_websock(ws); // decrement reference count for local copy
 				continue;
 			}
 			// else ws is still open
 			bool routeMatch = (strcmp(ws->conn->url, resource) == 0);
-			httpdPlatUnlock(pInstance);
-
 			if (routeMatch) {
 				cgiWebsocketSend(pInstance, ws, data, len, flags);
 				ret++;
 			}
+			httpdPlatUnlock(pInstance);
 			put_websock(ws); // decrement reference count for local copy
 		}
+	}
+	if (skipped) {
+		ESP_LOGW(TAG, "httpd busy, broadcast skipped for %d websocket(s)", skipped);
 	}
 	if (ret == 0) {
 		ESP_LOGD(TAG, "No websockets found for resource %s", resource);

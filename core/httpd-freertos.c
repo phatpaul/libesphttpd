@@ -86,6 +86,12 @@ void ICACHE_FLASH_ATTR httpdPlatUnlock(HttpdInstance *pInstance) {
     HttpdFreertosInstance *pFR = fr_of_instance(pInstance);
     pthread_mutex_unlock(&pFR->httpdMux);
 }
+
+bool ICACHE_FLASH_ATTR httpdPlatLockTimeout(HttpdInstance *pInstance, unsigned int timeout_ms) {
+    (void)timeout_ms; // no bounded wait on linux; callers there don't need one
+    httpdPlatLock(pInstance);
+    return true;
+}
 #else
 //Set/clear global httpd lock.
 void ICACHE_FLASH_ATTR httpdPlatLock(HttpdInstance *pInstance) {
@@ -96,6 +102,11 @@ void ICACHE_FLASH_ATTR httpdPlatLock(HttpdInstance *pInstance) {
 void ICACHE_FLASH_ATTR httpdPlatUnlock(HttpdInstance *pInstance) {
     HttpdFreertosInstance *pFR = fr_of_instance(pInstance);
     xSemaphoreGiveRecursive(pFR->httpdMux);
+}
+
+bool ICACHE_FLASH_ATTR httpdPlatLockTimeout(HttpdInstance *pInstance, unsigned int timeout_ms) {
+    HttpdFreertosInstance *pFR = fr_of_instance(pInstance);
+    return pdTRUE == xSemaphoreTakeRecursive(pFR->httpdMux, pdMS_TO_TICKS(timeout_ms));
 }
 #endif
 

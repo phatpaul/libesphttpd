@@ -13,6 +13,11 @@ void httpdPlatDisableTimeout(HttpdConnData *pConn);
 
 void httpdPlatLock(HttpdInstance *pInstance);
 void httpdPlatUnlock(HttpdInstance *pInstance);
+/**
+ * Take the global httpd lock, waiting at most timeout_ms.
+ * @return true if the lock was taken (release it with httpdPlatUnlock), false on timeout.
+ */
+bool httpdPlatLockTimeout(HttpdInstance *pInstance, unsigned int timeout_ms);
 
 HttpdPlatTimerHandle httpdPlatTimerCreate(const char *name, int periodMs, int autoreload, void (*callback)(void *arg), void *ctx);
 void httpdPlatTimerStart(HttpdPlatTimerHandle timer);

@@ -23,6 +23,9 @@ void ICACHE_FLASH_ATTR httpdPlatLock() {
 }
 void ICACHE_FLASH_ATTR httpdPlatUnlock() {
 }
+bool ICACHE_FLASH_ATTR httpdPlatLockTimeout(HttpdInstance *pInstance, unsigned int timeout_ms) {
+	return true;
+}
 
 
 static void ICACHE_FLASH_ATTR platReconCb(void *arg, sint8 err) {
