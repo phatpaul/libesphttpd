@@ -481,6 +481,20 @@ void ICACHE_FLASH_ATTR httpdCgiIsDone(HttpdInstance *pInstance, HttpdConnData *c
     } else {
         //Cannot re-use this connection. Mark to get it killed after all data is sent.
         conn->priv.flags|=HFL_DISCONAFTERSENT;
+        //The kill happens in httpdContinue(), i.e. on the next "data sent" callback. If nothing is
+        //queued, no write will ever happen, so no callback will come and the client would wait forever
+        //for the end of a response it already has completely. This is what happened when a CGI that
+        //streams in fixed-size chunks (e.g. serveStaticFile) returned MORE after a full last chunk and
+        //was then called once more, reading 0 bytes and returning DONE (issue #93). Disconnect now.
+        //(If data is queued, httpdFlushSendBuffer() writes it, which triggers the callback as usual.)
+        if (conn->priv.sendBuffLen==0
+#ifdef CONFIG_ESPHTTPD_BACKLOG_SUPPORT
+            && conn->priv.sendBacklog==NULL
+#endif
+            )
+        {
+            httpdPlatDisconnect(conn);
+        }
     }
 }
 
